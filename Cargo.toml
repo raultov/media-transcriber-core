@@ -1,0 +1,19 @@
+[package]
+name = "media-transcriber-core"
+version = "0.0.1"
+edition = "2024"
+description = "Placeholder for the local Whisper transcription engine shared by media-transcriber-mcp and media-transcriber-dictate. Not usable yet."
+license = "MIT"
+homepage = "https://github.com/raultov/media-transcriber-mcp"
+readme = "README.md"
+keywords = ["whisper", "transcription", "speech-to-text", "audio"]
+categories = ["multimedia::audio"]
+
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+too_many_lines = "warn"
+cognitive_complexity = "warn"
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
