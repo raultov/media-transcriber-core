@@ -4,6 +4,14 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and the crate uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.1.1] - 2026-12-20
+
+### Added
+
+- `silence_native_logs()` stops whisper.cpp and ggml from writing their
+  diagnostics to stderr for the rest of the process, for tools that run in
+  the user's terminal. Without it, nothing changes.
+
 ## [0.1.0] - 2026-12-20
 
 ### Added
