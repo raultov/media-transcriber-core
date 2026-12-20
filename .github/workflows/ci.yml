@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  # Same as the release builds of the binaries that use this crate: no host
+  # CPU feature detection (-march=native) in whisper.cpp/ggml.
+  GGML_NATIVE: "OFF"
+  WHISPER_NATIVE: "OFF"
+
+jobs:
+  gates:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: make check
+        run: make check
+      # The Linux and Windows binaries built on this crate ship with Vulkan.
+      # The runner has no GPU, which exercises the CPU fallback.
+      - name: Install Vulkan headers and shader compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libvulkan-dev glslc
+      - name: Clippy with the vulkan feature
+        run: make clippy FEATURES=vulkan
+      - name: Tests with the vulkan feature
+        run: make test FEATURES=vulkan
+
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Tests
+        run: cargo test --locked
+      - name: Tests with the metal feature
+        if: runner.os == 'macOS'
+        run: cargo test --locked --features metal
