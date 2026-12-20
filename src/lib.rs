@@ -5,6 +5,7 @@ mod cache;
 mod decode;
 mod engine;
 mod error;
+mod logs;
 mod pcm;
 mod replacements;
 mod segment;
@@ -18,6 +19,7 @@ pub use decode::{
 };
 pub use engine::{Engine, EngineConfig, ModelLoad, ModelSpec, display_name};
 pub use error::Error;
+pub use logs::silence_native_logs;
 pub use pcm::{Pcm16kMono, SAMPLE_RATE, i16_to_f32};
 pub use replacements::{MAX_REPLACEMENTS, Replacements};
 pub use segment::{Segment, plain_text};

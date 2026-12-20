@@ -67,6 +67,9 @@ the start of the audio plus `DecodeOptions::start_offset_secs`.
   the previous text as context only when VAD cut the audio or there is an
   `initial_prompt`; on long runs without VAD that context degrades the
   output into one-word segments.
+- **whisper.cpp's own logs go to stderr** unless you call
+  `silence_native_logs()` once at startup, as a tool that runs in the
+  user's terminal should. It lasts for the whole process.
 - **Recoverable problems are warnings.** A VAD failure decodes the whole
   audio and adds a `Warning`; it does not fail the call.
 - **No copy of the audio.** Borrowed samples are never copied; owned
