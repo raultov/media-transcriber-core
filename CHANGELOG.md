@@ -1,0 +1,26 @@
+# Changelog
+
+All notable changes to this crate are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and the crate uses
+[Semantic Versioning](https://semver.org/).
+
+## [0.1.0] - 2026-12-20
+
+### Added
+
+- First usable release, extracted from `media-transcriber-mcp` 0.12.2 with
+  the same transcription output.
+- `Engine`: keeps one Whisper model loaded, reuses it across calls with a
+  fresh decoder state each time, frees it after an idle timeout
+  (`evict_idle`), and loads on the GPU with a CPU fallback (`cuda`, `vulkan`
+  and `metal` features).
+- `Engine::transcribe` on `Pcm16kMono` audio: optional Silero VAD with the
+  timestamps mapped back to the original audio, fragment merging and
+  literal `Replacements`. Returns a `Transcript` with the segments, the VAD
+  summary and recoverable `Warning`s.
+- Typed `Error`s for a missing model, load failures, invalid audio,
+  inference failures and invalid options.
+
+## [0.0.1] - 2026-12-20
+
+Placeholder reserving the crate name.

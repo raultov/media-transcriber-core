@@ -1,19 +1,41 @@
 [package]
 name = "media-transcriber-core"
-version = "0.0.1"
+version = "0.1.0"
 edition = "2024"
-description = "Placeholder for the local Whisper transcription engine shared by media-transcriber-mcp and media-transcriber-dictate. Not usable yet."
+description = "Local Whisper transcription engine: Silero VAD, model cache, GPU with CPU fallback and transcript post-processing on 16 kHz PCM"
 license = "MIT"
-homepage = "https://github.com/raultov/media-transcriber-mcp"
+repository = "https://github.com/raultov/media-transcriber-core"
 readme = "README.md"
-keywords = ["whisper", "transcription", "speech-to-text", "audio"]
+keywords = ["whisper", "transcription", "speech-to-text", "audio", "vad"]
 categories = ["multimedia::audio"]
 
 [lints.rust]
+# No unsafe code: this crate only drives whisper-rs's safe API.
 unsafe_code = "deny"
 
 [lints.clippy]
+# Readability gates. Thresholds live in clippy.toml; these lints are
+# allow-by-default (pedantic/nursery), so they are inert without this.
 too_many_lines = "warn"
 cognitive_complexity = "warn"
+
+# Ban bare `#[allow]` in favour of `#[expect(..., reason = "...")]`.
 allow_attributes = "warn"
 allow_attributes_without_reason = "warn"
+
+[features]
+# CPU-only by default. Each feature selects a whisper.cpp GPU backend and
+# needs the matching SDK at build time; GPU builds fall back to the CPU at run
+# time when no usable device is found.
+default = []
+cuda = ["whisper-rs/cuda"]
+vulkan = ["whisper-rs/vulkan"]
+metal = ["whisper-rs/metal"]
+
+[dependencies]
+whisper-rs = "0.16"
+thiserror = "2.0"
+
+[dev-dependencies]
+# Only for the ignored test that decodes a real WAV clip.
+hound = "3.5.1"
