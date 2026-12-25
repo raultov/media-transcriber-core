@@ -4,14 +4,14 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and the crate uses
 [Semantic Versioning](https://semver.org/).
 
-## [0.1.2] - unreleased
+## [0.1.2] - 2026-12-25
 
 ### Added
 
 - `Language::detect`, for short recordings of a known speaker: it detects the
   language among those the speaker uses, or any, at the cost of
   `Language::auto`. `Language::with_previous` adds the language they were last
-  heard in, which is kept when the speech is too short and too unclear.
+  heard in, and leans towards it when the speech is too short to be clear.
 - `Transcript::language`: a `SpokenLanguage` with the code of the language the
   speech was decoded in, and whether it is certain.
 
