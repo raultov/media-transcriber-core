@@ -63,6 +63,11 @@ the start of the audio plus `DecodeOptions::start_offset_secs`.
   that decodes.
 - **Fresh state per call.** Nothing carries over from one transcription to
   the next.
+- **Short speech needs help to detect its language.** `Language::auto` is
+  whisper.cpp's own detection. In a second or two of speech a small model
+  often takes it for English. For dictations and the like, use
+  `Language::detect` with the languages the speaker uses, and
+  `with_previous` with the last one `Transcript::language` was certain of.
 - **Rolling context only when it helps.** Each 30 s window is decoded with
   the previous text as context only when VAD cut the audio or there is an
   `initial_prompt`; on long runs without VAD that context degrades the

@@ -2,6 +2,7 @@
 
 use std::fmt;
 
+use crate::language::SpokenLanguage;
 use crate::segment::{Segment, plain_text};
 
 /// The result of [`crate::Engine::transcribe`].
@@ -11,6 +12,9 @@ pub struct Transcript {
     /// Final segments: timed in the original audio, merged into sentences
     /// and with the replacements applied.
     pub segments: Vec<Segment>,
+    /// The language the speech was decoded in: the requested one or the
+    /// detected one. `None` when there was no speech to decode.
+    pub language: Option<SpokenLanguage>,
     /// Problems that degraded the result without failing it.
     pub warnings: Vec<Warning>,
     /// What VAD kept, when it ran.
@@ -93,6 +97,7 @@ mod tests {
                 text: " Hola.".to_string(),
                 speaker: 1,
             }],
+            language: None,
             warnings: Vec::new(),
             vad: None,
         };

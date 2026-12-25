@@ -1,6 +1,6 @@
 [package]
 name = "media-transcriber-core"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 description = "Local Whisper transcription engine: Silero VAD, model cache, GPU with CPU fallback and transcript post-processing on 16 kHz PCM"
 license = "MIT"

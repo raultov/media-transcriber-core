@@ -2,7 +2,7 @@
 //! independent transcriptions, and the idle timeout frees it.
 //!
 //! Ignored by default: it needs a model and a 16 kHz mono 16-bit WAV clip
-//! with speech.
+//! with speech in Spanish.
 //!
 //! ```text
 //! MT_E2E_MODEL=/path/to/ggml-base.bin MT_E2E_CLIP=/path/to/speech.wav \
@@ -64,6 +64,15 @@ fn one_load_serves_independent_transcriptions_until_idle() {
     eprintln!("{}", first.plain_text());
     assert!(!first.plain_text().is_empty());
     assert_eq!(first, second, "a call must not leak state into the next");
+
+    let detecting = DecodeOptions {
+        language: Language::detect(&["en", "es", "ru"]).unwrap(),
+        ..DecodeOptions::default()
+    };
+    let again = Pcm16kMono::try_new(&samples[..]).unwrap();
+    let third = engine.transcribe(&model, again, &detecting, None).unwrap();
+    assert_eq!(first, third, "detected or given, it is the same language");
+    assert!(first.language.is_some_and(|l| l.code == "es" && l.certain));
 
     let done = Instant::now();
     assert_eq!(engine.evict_idle(done), None);

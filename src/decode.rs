@@ -8,6 +8,7 @@ use std::sync::Arc;
 use whisper_rs::{FullParams, SamplingStrategy, WhisperContext};
 
 use crate::Error;
+use crate::language::{Language, SpokenLanguage};
 use crate::pcm::Pcm16kMono;
 use crate::replacements::Replacements;
 use crate::segment::{self, Segment};
@@ -34,47 +35,6 @@ pub enum Task {
     Transcribe,
     /// Text in English, whatever the spoken language.
     Translate,
-}
-
-/// The spoken language: a 2-3 letter ISO-639 code, or `auto` to detect it
-/// from the first seconds of each call.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Language(String);
-
-impl Language {
-    /// Detect the language per call.
-    pub fn auto() -> Self {
-        Self("auto".to_string())
-    }
-
-    /// Normalizes a caller-supplied language tag.
-    ///
-    /// `None`, `""` and `"auto"` all mean auto-detection. Anything else must
-    /// be a short ASCII code, so a typo cannot silently become part of the
-    /// audio prompt.
-    pub fn parse(raw: Option<&str>) -> Result<Self, Error> {
-        let Some(raw) = raw else {
-            return Ok(Self::auto());
-        };
-        let trimmed = raw.trim();
-        if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("auto") {
-            return Ok(Self::auto());
-        }
-        if !trimmed.chars().all(|c| c.is_ascii_alphabetic()) || !(2..=3).contains(&trimmed.len()) {
-            return Err(Error::InvalidLanguage(trimmed.to_string()));
-        }
-        Ok(Self(trimmed.to_ascii_lowercase()))
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl Default for Language {
-    fn default() -> Self {
-        Self::auto()
-    }
 }
 
 /// Knobs for one decode.
@@ -205,6 +165,13 @@ struct DecodedSegment {
     speaker_turn_next: bool,
 }
 
+/// What the decoder returns.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Decoded {
+    segments: Vec<DecodedSegment>,
+    language: Option<SpokenLanguage>,
+}
+
 /// VAD, then `decode`, then the segment post-processing.
 ///
 /// `decode` gets the audio to decode and whether VAD cut anything out of it;
@@ -213,7 +180,7 @@ fn transcribe_with(
     samples: Cow<'_, [f32]>,
     vad_model: Option<&Path>,
     opts: &DecodeOptions,
-    decode: impl FnOnce(&[f32], bool) -> Result<Vec<DecodedSegment>, Error>,
+    decode: impl FnOnce(&[f32], bool) -> Result<Decoded, Error>,
 ) -> Result<Transcript, Error> {
     let mut warnings = Vec::new();
     let (
@@ -223,14 +190,15 @@ fn transcribe_with(
         },
         vad,
     ) = speech_samples(samples, vad_model, &mut warnings);
-    let segments = if audio.is_empty() {
-        Vec::new()
+    let (segments, language) = if audio.is_empty() {
+        (Vec::new(), None)
     } else {
-        let decoded = decode(&audio, !timeline.is_identity())?;
-        finish_segments(decoded, &timeline, opts)
+        let Decoded { segments, language } = decode(&audio, !timeline.is_identity())?;
+        (finish_segments(segments, &timeline, opts), language)
     };
     Ok(Transcript {
         segments,
+        language,
         warnings,
         vad,
     })
@@ -265,14 +233,20 @@ fn decode(
     opts: &DecodeOptions,
     vad_applied: bool,
     progress: Option<ProgressCallback>,
-) -> Result<Vec<DecodedSegment>, Error> {
+) -> Result<Decoded, Error> {
     let mut state = ctx
         .create_state()
         .map_err(|e| Error::Inference(format!("Failed to create state: {e}")))?;
 
+    let resolved = opts
+        .language
+        .resolve(ctx, &mut state, audio, opts.threads)?;
+    let language = resolved
+        .as_ref()
+        .map_or(opts.language.as_str(), |spoken| spoken.code.as_str());
     let prompt = opts.initial_prompt.as_deref().and_then(sanitize_prompt);
     let mut params = FullParams::new(sampling_strategy(opts.beam_size));
-    configure_params(&mut params, opts, prompt.as_deref(), vad_applied);
+    configure_params(&mut params, opts, language, prompt.as_deref(), vad_applied);
     if let Some(progress) = progress {
         params.set_progress_callback_safe(move |pct| progress(percent(pct)));
     }
@@ -281,7 +255,7 @@ fn decode(
         .full(params, audio)
         .map_err(|e| Error::Inference(format!("Failed to run model: {e}")))?;
 
-    state
+    let segments = state
         .as_iter()
         .map(|seg| {
             let text = seg
@@ -294,7 +268,9 @@ fn decode(
                 speaker_turn_next: seg.next_segment_speaker_turn(),
             })
         })
-        .collect()
+        .collect::<Result<_, Error>>()?;
+    let language = resolved.or_else(|| opts.language.decoded(&state));
+    Ok(Decoded { segments, language })
 }
 
 /// Whether each 30 s window is decoded with the text before it as prompt.
@@ -318,11 +294,12 @@ fn conditions_on_previous_text(vad_applied: bool, has_prompt: bool) -> bool {
 /// and prompt strings for its whole life.
 fn configure_params<'a>(
     params: &mut FullParams<'a, 'a>,
-    opts: &'a DecodeOptions,
+    opts: &DecodeOptions,
+    language: &'a str,
     prompt: Option<&'a str>,
     vad_applied: bool,
 ) {
-    params.set_language(Some(opts.language.as_str()));
+    params.set_language(Some(language));
     params.set_n_threads(i32::from(opts.threads));
     params.set_print_progress(false);
     params.set_print_realtime(false);
@@ -426,31 +403,6 @@ mod tests {
     }
 
     #[test]
-    fn test_language_defaults_to_auto() {
-        for raw in [None, Some(""), Some("   "), Some("auto"), Some("AUTO")] {
-            assert_eq!(Language::parse(raw).unwrap(), Language::auto(), "{raw:?}");
-        }
-        assert_eq!(Language::default().as_str(), "auto");
-    }
-
-    #[test]
-    fn test_language_lowercases_valid_codes() {
-        assert_eq!(Language::parse(Some("ES")).unwrap().as_str(), "es");
-        assert_eq!(Language::parse(Some(" eng ")).unwrap().as_str(), "eng");
-    }
-
-    #[test]
-    fn test_language_rejects_invalid() {
-        for raw in ["spanish", "e", "es1", "españa"] {
-            assert!(Language::parse(Some(raw)).is_err(), "{raw}");
-        }
-        assert_eq!(
-            Language::parse(Some(" spanish ")).unwrap_err().to_string(),
-            "Invalid language code 'spanish': use a 2-3 letter ISO-639 code or 'auto'"
-        );
-    }
-
-    #[test]
     fn test_sanitize_prompt_strips_nul_and_trims() {
         assert_eq!(
             sanitize_prompt("  WebMCP, knot.kz\0  ").as_deref(),
@@ -503,14 +455,29 @@ mod tests {
     /// The audio and the `vad_applied` flag each decoder call received.
     type Calls = RefCell<Vec<(Vec<f32>, bool)>>;
 
+    fn spanish() -> Option<SpokenLanguage> {
+        Some(SpokenLanguage {
+            code: "es".to_string(),
+            certain: true,
+        })
+    }
+
+    /// What a decoder that took the speech for Spanish returns.
+    fn in_spanish(segments: Vec<DecodedSegment>) -> Decoded {
+        Decoded {
+            segments,
+            language: spanish(),
+        }
+    }
+
     /// Decoder stand-in that records its input and returns `out`.
     fn recorder(
         calls: &Calls,
         out: Vec<DecodedSegment>,
-    ) -> impl FnOnce(&[f32], bool) -> Result<Vec<DecodedSegment>, Error> + '_ {
+    ) -> impl FnOnce(&[f32], bool) -> Result<Decoded, Error> + '_ {
         move |audio, vad_applied| {
             calls.borrow_mut().push((audio.to_vec(), vad_applied));
-            Ok(out)
+            Ok(in_spanish(out))
         }
     }
 
@@ -546,6 +513,7 @@ mod tests {
 
         assert_eq!(owned, borrowed);
         assert_eq!(owned.segments, [seg(0, 100, " Hola", 1)]);
+        assert_eq!(owned.language, spanish());
         assert_eq!(calls.into_inner(), [(pcm.clone(), false), (pcm, false)]);
     }
 
@@ -560,6 +528,7 @@ mod tests {
         .unwrap();
         assert!(transcript.segments.is_empty());
         assert!(transcript.warnings.is_empty());
+        assert_eq!(transcript.language, None);
     }
 
     #[test]
@@ -577,7 +546,7 @@ mod tests {
             &DecodeOptions::default(),
             |audio, vad_applied| {
                 seen = Some((audio.as_ptr(), audio.len(), vad_applied));
-                Ok(Vec::new())
+                Ok(in_spanish(Vec::new()))
             },
         )
         .unwrap();
