@@ -15,7 +15,7 @@ use crate::replacements::Replacements;
 use crate::segment::{self, Segment};
 use crate::transcript::{Transcript, VadSummary, Warning};
 use crate::vad::{self, SpeechAudio, Timeline};
-use crate::window;
+use crate::window::{self, Detection};
 
 /// Upper bound on decoder threads.
 ///
@@ -279,7 +279,10 @@ fn decode_once(
 
     let mut params = FullParams::new(sampling_strategy(opts.beam_size));
     if opts.fit_window {
-        window::fit(&mut state, &mut params, audio, !opts.language.is_fixed());
+        window::fit(&mut params, audio);
+        if !opts.language.is_fixed() {
+            window::fit_detection(&mut state, audio, Detection::Careful);
+        }
     }
     let resolved = opts
         .language

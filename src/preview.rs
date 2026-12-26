@@ -10,7 +10,7 @@ use crate::Error;
 use crate::language::{Language, SpokenLanguage};
 use crate::repetition::repeats_itself;
 use crate::vad;
-use crate::window;
+use crate::window::{self, Detection};
 
 /// Tokens a preview may write. Speech gives some 4 per second, so more than
 /// this is the model repeating itself.
@@ -67,7 +67,10 @@ pub(crate) fn preview(
     }
     let mut state = ctx.create_state().map_err(failed)?;
     let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
-    window::fit(&mut state, &mut params, speech, !opts.language.is_fixed());
+    window::fit(&mut params, speech);
+    if !opts.language.is_fixed() {
+        window::fit_detection(&mut state, speech, Detection::Quick);
+    }
     let resolved = opts
         .language
         .resolve(ctx, &mut state, speech, opts.threads)?;

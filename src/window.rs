@@ -27,8 +27,13 @@ const SMALL_WIDTH: i32 = 768;
 /// The window for `samples` samples of audio, in encoder positions. `None`
 /// when it takes the whole one.
 fn fitted(samples: usize) -> Option<i32> {
+    at_least(SHORTEST, samples)
+}
+
+/// The window for `samples` samples, and `shortest` at least.
+fn at_least(shortest: usize, samples: usize) -> Option<i32> {
     let positions = samples * POSITIONS_PER_SEC / SAMPLE_RATE as usize + MARGIN;
-    let positions = positions.max(SHORTEST);
+    let positions = positions.max(shortest);
     i32::try_from(positions).ok().filter(|_| positions < WHOLE)
 }
 
@@ -41,32 +46,44 @@ pub(crate) fn is_worth_fitting(ctx: &WhisperContext, samples: usize) -> bool {
     ctx.model_n_audio_state() <= SMALL_WIDTH && fitted(samples).is_some()
 }
 
-/// Fits the window to `audio`: in `params`, for the transcription, and in
-/// `state` if the language is `detected` first.
+/// Fits the window of the transcription to `audio`.
+pub(crate) fn fit(params: &mut FullParams<'_, '_>, audio: &[f32]) {
+    if let Some(window) = fitted(audio.len()) {
+        params.set_audio_ctx(window);
+    }
+}
+
+/// How to detect the language of short audio.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Detection {
+    /// As well as in the whole window: in 180 recordings it was wrong in one
+    /// more at 2 s of speech, and in none at 1.5 and 3 s.
+    Careful,
+    /// In less than half the time of that, and wrong in up to three more.
+    Quick,
+}
+
+/// Fits the window in which the language of `audio` is detected.
 ///
-/// whisper.cpp encodes the audio also to detect its language, in the window
-/// of the last transcription made with the state, and has no other way to set
-/// it. So one is started, and given up at once.
-pub(crate) fn fit(
-    state: &mut WhisperState,
-    params: &mut FullParams<'_, '_>,
-    audio: &[f32],
-    detected: bool,
-) {
-    let Some(window) = fitted(audio.len()) else {
+/// whisper.cpp encodes the audio to detect its language in the window of the
+/// last transcription made with the state, and has no other way to set it. So
+/// one is started, and given up at once.
+pub(crate) fn fit_detection(state: &mut WhisperState, audio: &[f32], how: Detection) {
+    let shortest = match how {
+        Detection::Careful => SHORTEST,
+        Detection::Quick => 0,
+    };
+    let Some(window) = at_least(shortest, audio.len()) else {
         return;
     };
-    params.set_audio_ctx(window);
-    if detected {
-        let mut nothing = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
-        nothing.set_language(Some("en"));
-        nothing.set_audio_ctx(window);
-        nothing.set_print_progress(false);
-        nothing.set_print_realtime(false);
-        abort_when(&mut nothing, || true);
-        // It fails, because it was given up.
-        let _ = state.full(nothing, audio);
-    }
+    let mut nothing = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
+    nothing.set_language(Some("en"));
+    nothing.set_audio_ctx(window);
+    nothing.set_print_progress(false);
+    nothing.set_print_realtime(false);
+    abort_when(&mut nothing, || true);
+    // It fails, because it was given up.
+    let _ = state.full(nothing, audio);
 }
 
 /// Gives the decoding up as soon as `asked` says so. On the CPU whisper.cpp
@@ -97,6 +114,8 @@ mod tests {
         for secs in [0, 1, 8] {
             assert_eq!(fitted(secs * SEC), Some(700), "{secs} s");
         }
+        // Except to detect the language quickly.
+        assert_eq!(at_least(0, 2 * SEC), Some(356));
     }
 
     #[test]
