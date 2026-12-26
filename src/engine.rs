@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use whisper_rs::WhisperContext;
@@ -11,6 +12,7 @@ use crate::backend::GpuSettings;
 use crate::cache::{DEFAULT_IDLE_TIMEOUT, Lookup, ModelCache, ModelKey};
 use crate::decode::{self, DecodeOptions, ProgressCallback};
 use crate::pcm::Pcm16kMono;
+use crate::preview::{self, Preview, PreviewOptions};
 use crate::transcript::Transcript;
 
 /// Settings fixed when the engine is created.
@@ -144,6 +146,31 @@ impl Engine {
         result
     }
 
+    /// The words in `audio`, a few seconds of a recording that goes on, to
+    /// show them while the user speaks. Loads `model` if needed.
+    ///
+    /// It takes a fraction of what [`Engine::transcribe`] takes, and makes
+    /// more mistakes. Pass the last 8 seconds or so: the whole recording
+    /// would take longer each time.
+    ///
+    /// Set `cancel` from another thread to give it up, as when the recording
+    /// ends and the engine is wanted for its transcription; the result is
+    /// then `None`. Detecting the language cannot be given up, so fix it once
+    /// a preview is [`certain`](crate::SpokenLanguage::certain) of it.
+    pub fn preview(
+        &mut self,
+        model: &ModelSpec,
+        audio: Pcm16kMono<'_>,
+        options: &PreviewOptions,
+        cancel: &Arc<AtomicBool>,
+    ) -> Result<Option<Preview>, Error> {
+        let (ctx, _) = self.context(model)?;
+        let samples = audio.into_samples();
+        let result = preview::preview(&ctx, &samples, model.vad.as_deref(), options, cancel);
+        self.cache.release(ctx, Instant::now());
+        result
+    }
+
     /// Frees the model if it has been idle for the timeout, returning its
     /// path.
     pub fn evict_idle(&mut self, now: Instant) -> Option<PathBuf> {
@@ -215,6 +242,7 @@ fn load_context(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Language;
 
     fn cpu_engine() -> Engine {
         Engine::new(EngineConfig {
@@ -263,6 +291,12 @@ mod tests {
         let audio = Pcm16kMono::try_new(vec![0.0; 16_000]).unwrap();
         let err = engine
             .transcribe(&missing_model(), audio, &DecodeOptions::default(), None)
+            .unwrap_err();
+        assert!(matches!(err, Error::ModelMissing { .. }), "{err:?}");
+        let audio = Pcm16kMono::try_new(vec![0.0; 16_000]).unwrap();
+        let options = PreviewOptions::new(Language::auto(), 1);
+        let err = engine
+            .preview(&missing_model(), audio, &options, &Arc::default())
             .unwrap_err();
         assert!(matches!(err, Error::ModelMissing { .. }), "{err:?}");
         assert_eq!(engine.loaded(), None);

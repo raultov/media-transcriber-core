@@ -123,6 +123,11 @@ impl Language {
         &self.tag
     }
 
+    /// Whether there is nothing to detect.
+    pub(crate) fn is_fixed(&self) -> bool {
+        self.detect.is_none() && *self != Self::auto()
+    }
+
     /// The language to decode `audio` in, when it is up to this crate and
     /// not to whisper.cpp.
     pub(crate) fn resolve(
@@ -148,7 +153,7 @@ impl Language {
         let code = get_lang_str(state.full_lang_id_from_state())?;
         Some(SpokenLanguage {
             code: code.to_string(),
-            certain: *self != Self::auto(),
+            certain: self.is_fixed(),
         })
     }
 }
@@ -274,6 +279,14 @@ mod tests {
             Language::auto().with_previous("en").unwrap(),
             Language::auto()
         );
+    }
+
+    #[test]
+    fn test_only_a_single_language_is_fixed() {
+        assert!(Language::parse(Some("es")).unwrap().is_fixed());
+        assert!(!Language::auto().is_fixed());
+        assert!(!Language::detect::<&str>(&[]).unwrap().is_fixed());
+        assert!(!Language::detect(&["es", "en"]).unwrap().is_fixed());
     }
 
     #[test]

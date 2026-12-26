@@ -10,10 +10,12 @@ use whisper_rs::{FullParams, SamplingStrategy, WhisperContext};
 use crate::Error;
 use crate::language::{Language, SpokenLanguage};
 use crate::pcm::Pcm16kMono;
+use crate::repetition::repeats_itself;
 use crate::replacements::Replacements;
 use crate::segment::{self, Segment};
 use crate::transcript::{Transcript, VadSummary, Warning};
 use crate::vad::{self, SpeechAudio, Timeline};
+use crate::window;
 
 /// Upper bound on decoder threads.
 ///
@@ -59,6 +61,14 @@ pub struct DecodeOptions {
     pub start_offset_secs: u64,
     /// Literal substitutions applied to the final segments' text.
     pub replacements: Replacements,
+    /// Hear only as much as the audio lasts, plus a margin, instead of
+    /// Whisper's 30 s. With the models up to `small`, recordings of under
+    /// 25 s, such as dictations, take about half the time, and the text is as
+    /// good, but not always the same. If it repeats itself, as it now and then
+    /// does, the audio is decoded again as usual, and the progress starts
+    /// over. Longer recordings do not change, nor do the larger models, which
+    /// would repeat themselves too often.
+    pub fit_window: bool,
 }
 
 impl Default for DecodeOptions {
@@ -74,6 +84,7 @@ impl Default for DecodeOptions {
             speaker_turns: false,
             start_offset_secs: 0,
             replacements: Replacements::default(),
+            fit_window: false,
         }
     }
 }
@@ -172,6 +183,12 @@ struct Decoded {
     language: Option<SpokenLanguage>,
 }
 
+impl Decoded {
+    fn text(&self) -> String {
+        self.segments.iter().map(|seg| seg.text.as_str()).collect()
+    }
+}
+
 /// VAD, then `decode`, then the segment post-processing.
 ///
 /// `decode` gets the audio to decode and whether VAD cut anything out of it;
@@ -226,8 +243,30 @@ fn speech_samples<'a>(
     }
 }
 
-/// Runs Whisper on `audio` in a fresh state and reads its segments.
+/// Runs Whisper on `audio`: in a window fitted to it, if that is wanted and
+/// worth it, and in the whole one if the text then repeats itself.
 fn decode(
+    ctx: &WhisperContext,
+    audio: &[f32],
+    opts: &DecodeOptions,
+    vad_applied: bool,
+    progress: Option<ProgressCallback>,
+) -> Result<Decoded, Error> {
+    if opts.fit_window && window::is_worth_fitting(ctx, audio.len()) {
+        let quick = decode_once(ctx, audio, opts, vad_applied, progress.clone())?;
+        if !repeats_itself(&quick.text()) {
+            return Ok(quick);
+        }
+    }
+    let whole = DecodeOptions {
+        fit_window: false,
+        ..opts.clone()
+    };
+    decode_once(ctx, audio, &whole, vad_applied, progress)
+}
+
+/// Runs Whisper on `audio` in a fresh state and reads its segments.
+fn decode_once(
     ctx: &WhisperContext,
     audio: &[f32],
     opts: &DecodeOptions,
@@ -238,6 +277,10 @@ fn decode(
         .create_state()
         .map_err(|e| Error::Inference(format!("Failed to create state: {e}")))?;
 
+    let mut params = FullParams::new(sampling_strategy(opts.beam_size));
+    if opts.fit_window {
+        window::fit(&mut state, &mut params, audio, !opts.language.is_fixed());
+    }
     let resolved = opts
         .language
         .resolve(ctx, &mut state, audio, opts.threads)?;
@@ -245,7 +288,6 @@ fn decode(
         .as_ref()
         .map_or(opts.language.as_str(), |spoken| spoken.code.as_str());
     let prompt = opts.initial_prompt.as_deref().and_then(sanitize_prompt);
-    let mut params = FullParams::new(sampling_strategy(opts.beam_size));
     configure_params(&mut params, opts, language, prompt.as_deref(), vad_applied);
     if let Some(progress) = progress {
         params.set_progress_callback_safe(move |pct| progress(percent(pct)));
@@ -432,6 +474,7 @@ mod tests {
         assert_eq!(opts.threads, default_threads());
         assert!(!opts.speaker_turns);
         assert!(opts.replacements.is_empty());
+        assert!(!opts.fit_window);
     }
 
     fn decoded(t0: i64, t1: i64, text: &str, speaker_turn_next: bool) -> DecodedSegment {

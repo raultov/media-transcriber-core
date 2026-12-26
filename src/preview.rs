@@ -1,0 +1,122 @@
+//! A quick look at what is being said, while it is still being recorded.
+
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperState};
+
+use crate::Error;
+use crate::language::{Language, SpokenLanguage};
+use crate::repetition::repeats_itself;
+use crate::vad;
+use crate::window;
+
+/// Tokens a preview may write. Speech gives some 4 per second, so more than
+/// this is the model repeating itself.
+const MAX_TOKENS: i32 = 80;
+
+/// Knobs for [`crate::Engine::preview`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PreviewOptions {
+    pub language: Language,
+    /// Decoder threads. Leave some cores free: the machine is recording, and
+    /// its user is speaking to another program.
+    pub threads: u16,
+}
+
+impl PreviewOptions {
+    pub fn new(language: Language, threads: u16) -> Self {
+        Self { language, threads }
+    }
+}
+
+/// What [`crate::Engine::preview`] heard.
+#[derive(Debug, Clone, Default, PartialEq)]
+#[non_exhaustive]
+pub struct Preview {
+    /// Empty when there was no speech, or nothing worth showing.
+    pub text: String,
+    /// The language it was decoded in; `None` when there was no speech.
+    pub language: Option<SpokenLanguage>,
+    /// Seconds of speech it was made from.
+    pub speech_secs: f64,
+}
+
+/// Decodes `samples` once: no beam, no timestamps and no second try at a
+/// higher temperature. `None` when `cancel` was set meanwhile.
+pub(crate) fn preview(
+    ctx: &WhisperContext,
+    samples: &[f32],
+    vad_model: Option<&Path>,
+    opts: &PreviewOptions,
+    cancel: &Arc<AtomicBool>,
+) -> Result<Option<Preview>, Error> {
+    // As in a transcription, without VAD the whole audio is decoded.
+    let speech = vad_model.and_then(|model| vad::keep_speech(model, samples).ok());
+    let (speech, speech_secs) = match &speech {
+        Some((speech, kept)) => (speech.samples.as_ref(), kept.speech_secs),
+        None => (samples, vad::secs(samples.len())),
+    };
+    if speech.is_empty() {
+        return Ok(Some(Preview::default()));
+    }
+    if cancel.load(Ordering::Relaxed) {
+        return Ok(None);
+    }
+    let mut state = ctx.create_state().map_err(failed)?;
+    let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
+    window::fit(&mut state, &mut params, speech, !opts.language.is_fixed());
+    let resolved = opts
+        .language
+        .resolve(ctx, &mut state, speech, opts.threads)?;
+    let code = resolved
+        .as_ref()
+        .map_or(opts.language.as_str(), |spoken| spoken.code.as_str());
+    configure_params(&mut params, code, opts.threads);
+    let asked = Arc::clone(cancel);
+    window::abort_when(&mut params, move || asked.load(Ordering::Relaxed));
+
+    let done = state.full(params, speech);
+    if cancel.load(Ordering::Relaxed) {
+        return Ok(None);
+    }
+    done.map_err(failed)?;
+    let mut text = text(&state)?;
+    if repeats_itself(&text) {
+        // Better nothing than nonsense; the next preview comes soon.
+        text.clear();
+    }
+    Ok(Some(Preview {
+        text,
+        language: resolved.or_else(|| opts.language.decoded(&state)),
+        speech_secs,
+    }))
+}
+
+fn failed(error: impl std::fmt::Display) -> Error {
+    Error::Inference(format!("Failed to preview: {error}"))
+}
+
+fn configure_params<'a>(params: &mut FullParams<'a, 'a>, language: &'a str, threads: u16) {
+    params.set_language(Some(language));
+    params.set_n_threads(i32::from(threads));
+    params.set_no_timestamps(true);
+    params.set_single_segment(true);
+    params.set_temperature_inc(0.0);
+    params.set_max_tokens(MAX_TOKENS);
+    params.set_suppress_nst(true);
+    params.set_print_progress(false);
+    params.set_print_realtime(false);
+    params.set_print_special(false);
+    params.set_print_timestamps(false);
+}
+
+fn text(state: &WhisperState) -> Result<String, Error> {
+    let mut text = String::new();
+    for segment in state.as_iter() {
+        text.push_str(&segment.to_str_lossy().map_err(failed)?);
+    }
+    Ok(text.trim().to_string())
+}

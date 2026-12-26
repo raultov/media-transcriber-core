@@ -151,7 +151,7 @@ pub fn keep_speech(
     let summary = VadSummary {
         spans: spans.len(),
         speech_secs: speech_secs(&spans),
-        total_secs: samples.len() as f64 / SAMPLE_RATE as f64,
+        total_secs: secs(samples.len()),
     };
     Ok((splice(samples, &spans), summary))
 }
@@ -232,7 +232,11 @@ pub(crate) fn splice(samples: &[f32], spans: &[Span]) -> SpeechAudio<'static> {
 }
 
 fn speech_secs(spans: &[Span]) -> f64 {
-    let samples: usize = spans.iter().map(|s| s.end - s.start).sum();
+    secs(spans.iter().map(|s| s.end - s.start).sum())
+}
+
+/// How long `samples` samples last.
+pub fn secs(samples: usize) -> f64 {
     samples as f64 / SAMPLE_RATE as f64
 }
 

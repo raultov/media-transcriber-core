@@ -68,6 +68,12 @@ the start of the audio plus `DecodeOptions::start_offset_secs`.
   often takes it for English. For dictations and the like, use
   `Language::detect` with the languages the speaker uses, and
   `with_previous` with the last one `Transcript::language` was certain of.
+- **Short audio costs as much as 30 s** unless `DecodeOptions::fit_window` is
+  on: Whisper pads it with silence. With it, and a model up to `small`,
+  recordings of under 25 s, such as dictations, take about half the time, and
+  their text is as good but not always the same, so it is off by default.
+- **`Engine::preview` is only to be shown.** It hears a few seconds of a
+  recording that goes on, in a fraction of the time, and makes more mistakes.
 - **Rolling context only when it helps.** Each 30 s window is decoded with
   the previous text as context only when VAD cut the audio or there is an
   `initial_prompt`; on long runs without VAD that context degrades the
