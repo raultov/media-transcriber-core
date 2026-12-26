@@ -4,6 +4,28 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and the crate uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.2.0] - 2026-12-26
+
+### Added
+
+- `DecodeOptions::fit_window` makes Whisper hear as much as the audio lasts,
+  plus 5 s, and 14 s at least, instead of 30 s. Audio of under 25 s is then
+  transcribed in about half the time, just as well. `base` gets 12.9 % of the
+  words wrong either way in 178 sentences of 10 s on average, in 344 ms
+  instead of 610, and 25 % instead of 27 % in 108 pieces of 1.5 to 4 s, in
+  230 ms instead of 510. If the text repeats itself, the audio is decoded
+  again as usual. It only applies to the models up to `small`, because
+  `large-v3-turbo-q5_0` repeated the sentence in 4 of 27. It is off by
+  default, and then nothing changes.
+- `Engine::preview` hears the last seconds of a recording that goes on, to
+  show the words while they are said. It can be given up from another thread
+  when the recording ends.
+
+### Changed
+
+- `DecodeOptions` has one field more, so code that lists them all has to add
+  it, or end in `..DecodeOptions::default()`.
+
 ## [0.1.2] - 2026-12-25
 
 ### Added
