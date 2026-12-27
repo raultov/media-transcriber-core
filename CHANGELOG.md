@@ -4,7 +4,7 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and the crate uses
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.2.2] - 2026-12-27
 
 ### Added
 
@@ -13,7 +13,8 @@ All notable changes to this crate are documented here. The format follows
   take the one for the other, and then it writes a translation. 15 people with
   six mother tongues read 624 pieces of English of 2 s or more: right after
   their own language, `base` and `small` took 10 % of them for it, and now 1 %.
-  Their own language is recognized as well as before.
+  With `base`, their own language is wrong in 3.5 % after another one, instead
+  of 4.7 %, and in 1.8 % after itself, instead of 0.9 %.
 - `Language::known`: the code and the name of every language Whisper knows.
 
 ### Fixed
