@@ -11,6 +11,16 @@ All notable changes to this crate are documented here. The format follows
 - `GpuSettings::device_name`: the GPU in use, as its driver names it, in
   Vulkan builds.
 
+### Fixed
+
+- **A GPU without enough free memory no longer ends the process.** whisper.cpp
+  aborts when it cannot get the memory it needs, to load a model or to
+  transcribe with it. In Vulkan builds the free memory is now checked before
+  each use, and the model is loaded on the CPU, or goes there if it was on the
+  GPU, when it is less than 768 MiB besides the model. `gpu_fallback` tells.
+- `Engine::gpu` is the CPU while the loaded model is there because the GPU
+  could not load it. It used to go on saying the GPU.
+
 ## [0.2.0] - 2026-12-26
 
 ### Added

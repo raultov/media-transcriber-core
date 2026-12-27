@@ -84,13 +84,15 @@ pub fn display_name(path: &Path) -> String {
 /// mutex and take the lock on the thread that decodes.
 pub struct Engine {
     gpu: GpuSettings,
+    /// The GPU could not load the last model, which is on the CPU instead.
+    fell_back: bool,
     cache: ModelCache<WhisperContext>,
 }
 
 impl std::fmt::Debug for Engine {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Engine")
-            .field("gpu", &self.gpu)
+            .field("gpu", &self.gpu())
             .field("loaded", &self.loaded())
             .field("idle_timeout", &self.idle_timeout())
             .finish()
@@ -103,13 +105,19 @@ impl Engine {
     pub fn new(config: EngineConfig) -> Self {
         Self {
             gpu: GpuSettings::from_flags(config.no_gpu, config.gpu_device),
+            fell_back: false,
             cache: ModelCache::new(config.idle_timeout),
         }
     }
 
-    /// The compute backend models are loaded on.
+    /// The compute backend models are loaded on. While one that the GPU could
+    /// not load is on the CPU instead, that is the CPU.
     pub fn gpu(&self) -> GpuSettings {
-        self.gpu
+        if self.fell_back && self.loaded().is_some() {
+            GpuSettings::cpu()
+        } else {
+            self.gpu
+        }
     }
 
     pub fn idle_timeout(&self) -> Option<Duration> {
@@ -177,7 +185,17 @@ impl Engine {
         self.cache.evict_idle(now).map(|key| key.path)
     }
 
+    /// Frees a model that is on the GPU when something else has taken the
+    /// memory to work with it since. It is then loaded on the CPU.
+    fn leave_a_full_gpu(&mut self) {
+        let on_gpu = self.loaded().is_some() && self.gpu().uses_gpu();
+        if on_gpu && self.gpu.free_memory().is_some_and(|free| is_full(free, 0)) {
+            self.cache.clear();
+        }
+    }
+
     fn context(&mut self, model: &ModelSpec) -> Result<(Arc<WhisperContext>, ModelLoad), Error> {
+        self.leave_a_full_gpu();
         let key = ModelKey {
             path: model.whisper.clone(),
             gpu: self.gpu,
@@ -189,11 +207,14 @@ impl Engine {
         })?;
         let load = match lookup {
             Lookup::Hit => ModelLoad::Reused,
-            Lookup::Miss { replaced } => ModelLoad::Loaded {
-                elapsed: started.elapsed(),
-                replaced: replaced.map(|old| old.key.path),
-                gpu_fallback,
-            },
+            Lookup::Miss { replaced } => {
+                self.fell_back = gpu_fallback.is_some();
+                ModelLoad::Loaded {
+                    elapsed: started.elapsed(),
+                    replaced: replaced.map(|old| old.key.path),
+                    gpu_fallback,
+                }
+            }
         };
         Ok((ctx, load))
     }
@@ -227,6 +248,14 @@ fn load_context(
         })
     };
 
+    let size = std::fs::metadata(path).map_or(0, |file| file.len());
+    if let Some(free) = gpu.free_memory().filter(|free| is_full(*free, size)) {
+        let free = free >> 20;
+        *gpu_fallback = Some(format!(
+            "The GPU has only {free} MiB of memory free; falling back to CPU"
+        ));
+        return load(GpuSettings::cpu());
+    }
     match load(gpu) {
         Err(e) if gpu.uses_gpu() => {
             *gpu_fallback = Some(format!(
@@ -237,6 +266,18 @@ fn load_context(
         }
         result => result,
     }
+}
+
+/// Memory of the GPU to transcribe with a model, on top of the size of its
+/// file: `base` took 230 MiB, `small` 387 and `large-v3-turbo-q5_0` 362. The
+/// larger ones, which were not measured, take more.
+const WORKING_MEMORY: u64 = 768 << 20;
+
+/// Whether a GPU with `free` bytes of memory has too little to load a model
+/// file of `size` bytes and transcribe with it. whisper.cpp does not report
+/// it: when it cannot get what it needs, it ends the process.
+fn is_full(free: u64, size: u64) -> bool {
+    free < size + WORKING_MEMORY
 }
 
 #[cfg(test)]
@@ -321,6 +362,16 @@ mod tests {
             "{err:?}"
         );
         assert_eq!(engine.loaded(), None);
+    }
+
+    #[test]
+    fn test_a_model_needs_more_than_its_size_on_the_gpu() {
+        let turbo = 547 << 20;
+        assert!(!is_full(2 << 30, turbo));
+        assert!(is_full(1 << 30, turbo));
+        // Once it is loaded.
+        assert!(!is_full(1 << 30, 0));
+        assert!(is_full(250 << 20, 0));
     }
 
     #[test]

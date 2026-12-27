@@ -125,6 +125,11 @@ impl<T> ModelCache<T> {
         }
     }
 
+    /// Frees the model now, unless another holder still has it.
+    pub fn clear(&mut self) {
+        self.entry = None;
+    }
+
     /// Frees the model if it has been idle for the timeout, returning its key.
     ///
     /// A model still held by a running transcription is never freed; it
@@ -188,6 +193,23 @@ mod tests {
         assert_eq!(lookup, Lookup::Hit);
         assert!(Arc::ptr_eq(&model, &again));
         assert_eq!(calls.get(), 1, "a hit must not load again");
+    }
+
+    #[test]
+    fn test_clear_frees_the_model() {
+        let mut cache = ModelCache::new(None);
+        let calls = Cell::new(0);
+        let load = |cache: &mut ModelCache<u32>| {
+            let loader = counting_loader(&calls);
+            cache
+                .get_or_load(&key("a"), Instant::now(), loader)
+                .unwrap()
+        };
+        let freed = Arc::downgrade(&load(&mut cache).0);
+        cache.clear();
+        assert_eq!(cache.loaded(), None);
+        assert!(freed.upgrade().is_none());
+        assert_eq!(load(&mut cache).1, Lookup::Miss { replaced: None });
     }
 
     #[test]

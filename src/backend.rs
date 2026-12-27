@@ -137,11 +137,18 @@ impl GpuSettings {
     /// The GPU these settings decode on, as its driver names it. `None` on
     /// the CPU, and on CUDA and Metal, where the name is not known.
     pub fn device_name(self) -> Option<String> {
-        if self.uses_gpu() {
-            name_of(self.backend, self.device)
-        } else {
-            None
-        }
+        self.find_device().map(|device| device.name)
+    }
+
+    /// Bytes of memory free on that GPU, with the same exceptions.
+    pub(crate) fn free_memory(self) -> Option<u64> {
+        self.find_device().map(|device| device.free_memory)
+    }
+
+    fn find_device(self) -> Option<Device> {
+        (self.backend == Backend::Vulkan)
+            .then(|| find_vulkan_device(self.device))
+            .flatten()
     }
 
     /// One-line description for the startup log.
@@ -193,18 +200,24 @@ fn count_devices(_compiled: Backend) -> Option<usize> {
     None
 }
 
+/// What a driver tells of a GPU.
+struct Device {
+    name: String,
+    free_memory: u64,
+}
+
 #[cfg(feature = "vulkan")]
-fn name_of(backend: Backend, device: i32) -> Option<String> {
-    if backend != Backend::Vulkan {
-        return None;
-    }
+fn find_vulkan_device(id: i32) -> Option<Device> {
     let devices = whisper_rs::vulkan::list_devices();
-    let found = devices.into_iter().find(|found| found.id == device)?;
-    Some(found.name)
+    let found = devices.into_iter().find(|device| device.id == id)?;
+    Some(Device {
+        name: found.name,
+        free_memory: u64::try_from(found.vram.free).unwrap_or(u64::MAX),
+    })
 }
 
 #[cfg(not(feature = "vulkan"))]
-fn name_of(_backend: Backend, _device: i32) -> Option<String> {
+fn find_vulkan_device(_id: i32) -> Option<Device> {
     None
 }
 
@@ -333,14 +346,15 @@ mod tests {
     }
 
     #[test]
-    fn test_only_a_gpu_in_use_has_a_name() {
-        assert_eq!(GpuSettings::cpu().device_name(), None);
+    fn test_only_a_gpu_in_use_is_described() {
         let metal = GpuSettings::resolve(Backend::Metal, false, 0, || None);
-        assert_eq!(metal.device_name(), None);
         // One that is not there.
         let gone = GpuSettings::resolve(Backend::Vulkan, false, 99, || Some(100));
-        assert_eq!(gone.device_name(), None);
-        // Whatever this machine has, the name is of use.
+        for unknown in [GpuSettings::cpu(), metal, gone] {
+            assert_eq!(unknown.device_name(), None);
+            assert_eq!(unknown.free_memory(), None);
+        }
+        // Whatever this machine has, its name is of use.
         let here = GpuSettings::from_flags(false, 0);
         assert!(
             here.device_name()
