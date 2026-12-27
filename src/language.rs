@@ -11,15 +11,16 @@ use crate::pcm::SAMPLE_RATE;
 /// another. From 5 to 10 the choice is right as often; 5 is the least in the
 /// way of a change of language.
 const PREVIOUS: f32 = 5.0;
-/// The same when their mother tongue is known, which leaves less to doubt.
-const PREVIOUS_OF_KNOWN_SPEAKER: f32 = 3.0;
+/// The same when their mother tongue is known: from 2 to 4 the choice is right
+/// as often.
+const PREVIOUS_OF_KNOWN_SPEAKER: f32 = 2.0;
 /// How many times likelier another language is than its probability, when all
 /// the model doubts is whether it is that one or the mother tongue: an accent
 /// sounds like the latter.
 ///
 /// 15 people with six mother tongues read 624 pieces of English of 2 s or
-/// more. Right after their own language, `base` took 10 % for it, and with
-/// this 1 %; `small`, 10 % and 2 %. Their own language is recognized as before.
+/// more. Right after their own language, `base` and `small` took 10 % for it,
+/// and with this 1 %. Their own language is recognized as well as before.
 const ACCENTED: f32 = 5.0;
 /// The least probability for that. Below it, it is no accent.
 const HEARD: f32 = 0.15;

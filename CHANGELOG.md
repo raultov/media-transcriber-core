@@ -12,8 +12,8 @@ All notable changes to this crate are documented here. The format follows
   `Language::detect`. An accent sounds like the mother tongue, so the model may
   take the one for the other, and then it writes a translation. 15 people with
   six mother tongues read 624 pieces of English of 2 s or more: right after
-  their own language, `base` took 10 % of them for it, and now 1 %; `small`,
-  10 % and 2 %. Their own language is recognized as before.
+  their own language, `base` and `small` took 10 % of them for it, and now 1 %.
+  Their own language is recognized as well as before.
 - `Language::known`: the code and the name of every language Whisper knows.
 
 ### Fixed
