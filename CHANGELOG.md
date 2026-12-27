@@ -25,6 +25,9 @@ All notable changes to this crate are documented here. The format follows
 
 ### Changed
 
+- In under a second of speech `Language::detect` leans more towards the language
+  of `with_previous`, and `SpokenLanguage::certain` is `false`: up to 1 in 3 of
+  the ones it was sure of were wrong.
 - `Engine::preview` leaves 5 s after the speech also to transcribe it, not only
   to detect its language. It takes about half the time, and 17 % of the words
   of `base` are not in the final text, instead of 15 %; with `small`, 10 %
