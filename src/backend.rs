@@ -134,6 +134,16 @@ impl GpuSettings {
         self.backend.is_gpu()
     }
 
+    /// The GPU these settings decode on, as its driver names it. `None` on
+    /// the CPU, and on CUDA and Metal, where the name is not known.
+    pub fn device_name(self) -> Option<String> {
+        if self.uses_gpu() {
+            name_of(self.backend, self.device)
+        } else {
+            None
+        }
+    }
+
     /// One-line description for the startup log.
     pub fn describe(self) -> String {
         let built = Backend::compiled().name();
@@ -180,6 +190,21 @@ fn count_devices(compiled: Backend) -> Option<usize> {
 
 #[cfg(not(feature = "vulkan"))]
 fn count_devices(_compiled: Backend) -> Option<usize> {
+    None
+}
+
+#[cfg(feature = "vulkan")]
+fn name_of(backend: Backend, device: i32) -> Option<String> {
+    if backend != Backend::Vulkan {
+        return None;
+    }
+    let devices = whisper_rs::vulkan::list_devices();
+    let found = devices.into_iter().find(|found| found.id == device)?;
+    Some(found.name)
+}
+
+#[cfg(not(feature = "vulkan"))]
+fn name_of(_backend: Backend, _device: i32) -> Option<String> {
     None
 }
 
@@ -305,6 +330,22 @@ mod tests {
             available: 1,
         });
         assert!(missing.describe().contains("GPU device 3 not found; 1 "));
+    }
+
+    #[test]
+    fn test_only_a_gpu_in_use_has_a_name() {
+        assert_eq!(GpuSettings::cpu().device_name(), None);
+        let metal = GpuSettings::resolve(Backend::Metal, false, 0, || None);
+        assert_eq!(metal.device_name(), None);
+        // One that is not there.
+        let gone = GpuSettings::resolve(Backend::Vulkan, false, 99, || Some(100));
+        assert_eq!(gone.device_name(), None);
+        // Whatever this machine has, the name is of use.
+        let here = GpuSettings::from_flags(false, 0);
+        assert!(
+            here.device_name()
+                .is_none_or(|name| !name.trim().is_empty())
+        );
     }
 
     #[test]

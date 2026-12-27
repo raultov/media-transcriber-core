@@ -4,6 +4,13 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and the crate uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.2.1] - unreleased
+
+### Added
+
+- `GpuSettings::device_name`: the GPU in use, as its driver names it, in
+  Vulkan builds.
+
 ## [0.2.0] - 2026-12-26
 
 ### Added
