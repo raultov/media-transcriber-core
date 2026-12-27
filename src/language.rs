@@ -1,16 +1,35 @@
 //! The spoken language: given by the caller or detected by the model.
 
-use whisper_rs::{WhisperContext, WhisperState, get_lang_id, get_lang_max_id, get_lang_str};
+use whisper_rs::{
+    WhisperContext, WhisperState, get_lang_id, get_lang_max_id, get_lang_str, get_lang_str_full,
+};
 
 use crate::Error;
 use crate::pcm::SAMPLE_RATE;
 
-/// How many times likelier it is that a speaker goes on in the language they
-/// were last heard in than that they change to a given other one. From 5 to 10
-/// it is right as often; 5 is the least in the way of a change.
-const PREVIOUS_ODDS: f32 = 5.0;
+/// How many times likelier the language the speaker was last heard in is than
+/// another. From 5 to 10 the choice is right as often; 5 is the least in the
+/// way of a change of language.
+const PREVIOUS: f32 = 5.0;
+/// The same when their mother tongue is known, which leaves less to doubt.
+const PREVIOUS_OF_KNOWN_SPEAKER: f32 = 3.0;
+/// How many times likelier another language is than its probability, when all
+/// the model doubts is whether it is that one or the mother tongue: an accent
+/// sounds like the latter.
+///
+/// 15 people with six mother tongues read 624 pieces of English of 2 s or
+/// more. Right after their own language, `base` took 10 % for it, and with
+/// this 1 %; `small`, 10 % and 2 %. Their own language is recognized as before.
+const ACCENTED: f32 = 5.0;
+/// The least probability for that. Below it, it is no accent.
+const HEARD: f32 = 0.15;
+/// The least that the two add up to, for the doubt to be between them.
+const BETWEEN_BOTH: f32 = 0.7;
 /// The probability from which a language is beyond doubt.
 const CERTAIN: f32 = 0.5;
+/// The share of all the weights from which it is, with a mother tongue. The
+/// probability would not do: an accent halves it.
+const CERTAIN_SHARE: f32 = 0.8;
 /// What the model hears at once, and all it uses to detect the language.
 const WINDOW: usize = 30 * SAMPLE_RATE as usize;
 
@@ -23,11 +42,21 @@ pub struct Language {
     detect: Option<Detect>,
 }
 
+/// What the model says of a language.
+struct Heard {
+    code: &'static str,
+    probability: f32,
+    /// That, or more for a language spoken with an accent.
+    weight: f32,
+}
+
 /// What is known of the speaker whose language is detected.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Detect {
     /// The languages they use; empty for any.
     among: Vec<String>,
+    /// The one of them they grew up with.
+    mother_tongue: Option<String>,
     /// The language they were last heard in.
     previous: Option<String>,
 }
@@ -75,9 +104,9 @@ impl Language {
     /// fixed language.
     ///
     /// In a second of speech a small model may well hear another language,
-    /// and then it writes in it. The list helps with that, and
-    /// [`Self::with_previous`] helps more. It takes as long as
-    /// [`Self::auto`].
+    /// and then it writes in it, and an accent has the same effect in longer
+    /// speech. The list helps with that, and [`Self::with_mother_tongue`] and
+    /// [`Self::with_previous`] help more. It takes as long as [`Self::auto`].
     ///
     /// A code Whisper does not know is an error: leaving it out would hide the
     /// typo.
@@ -98,9 +127,29 @@ impl Language {
             tag,
             detect: Some(Detect {
                 among: codes,
+                mother_tongue: None,
                 previous: None,
             }),
         })
+    }
+
+    /// With several languages in [`Self::detect`], the one of them that the
+    /// speaker grew up with.
+    ///
+    /// Their accent in the others sounds like it: the model may be surer of
+    /// it than of the language they speak, and then it translates. So the
+    /// others get the benefit of the doubt.
+    ///
+    /// It changes nothing in a fixed language or in [`Self::auto`], nor when
+    /// it is not one of the languages to detect, or they are any.
+    pub fn with_mother_tongue(mut self, code: &str) -> Result<Self, Error> {
+        let code = known_code(code)?;
+        if let Some(detect) = &mut self.detect
+            && detect.among.contains(&code)
+        {
+            detect.mother_tongue = Some(code);
+        }
+        Ok(self)
     }
 
     /// With [`Self::detect`], lean towards `previous` when the speech is too
@@ -116,6 +165,12 @@ impl Language {
             detect.previous = Some(previous);
         }
         Ok(self)
+    }
+
+    /// The languages Whisper knows: the code of each and its name in English,
+    /// in lowercase.
+    pub fn known() -> impl Iterator<Item = (&'static str, &'static str)> {
+        (0..=get_lang_max_id()).filter_map(|id| Some((get_lang_str(id)?, get_lang_str_full(id)?)))
     }
 
     /// `auto`, one code, or the codes to choose from separated by commas.
@@ -184,29 +239,58 @@ impl Detect {
         })
     }
 
-    /// The likeliest language, given that the speaker probably goes on in the
-    /// previous one. `probabilities` has one entry per Whisper language id.
+    /// The likeliest language, given what is known of the speaker.
+    /// `probabilities` has one entry per Whisper language id.
     fn decide(&self, probabilities: &[f32]) -> Option<SpokenLanguage> {
-        let odds = |code: &str| match &self.previous {
-            Some(previous) if previous == code => PREVIOUS_ODDS,
-            _ => 1.0,
+        let probability = |id| probabilities.get(usize::try_from(id).ok()?).copied();
+        let mother_tongue = self.mother_tongue.as_deref().and_then(get_lang_id);
+        let accented = |id, heard: f32| {
+            let own = mother_tongue.filter(|own| *own != id).and_then(probability);
+            heard >= HEARD && own.is_some_and(|own| heard + own >= BETWEEN_BOTH)
         };
-        let (code, probability) = (0..=get_lang_max_id())
+        let heard: Vec<Heard> = (0..=get_lang_max_id())
             .filter_map(|id| {
                 let code = get_lang_str(id)?;
-                let probability = *probabilities.get(usize::try_from(id).ok()?)?;
-                self.allows(code).then_some((code, probability))
-            })
-            .reduce(|best, next| {
-                if next.1 * odds(next.0) > best.1 * odds(best.0) {
-                    next
+                let probability = probability(id)?;
+                let times = if accented(id, probability) {
+                    ACCENTED
                 } else {
-                    best
-                }
-            })?;
+                    1.0
+                };
+                self.allows(code).then_some(Heard {
+                    code,
+                    probability,
+                    weight: probability * times,
+                })
+            })
+            .collect();
+        let lean = if mother_tongue.is_some() {
+            PREVIOUS_OF_KNOWN_SPEAKER
+        } else {
+            PREVIOUS
+        };
+        let chance = |heard: &Heard| {
+            let last = self.previous.as_deref() == Some(heard.code);
+            heard.weight * if last { lean } else { 1.0 }
+        };
+        let best = heard.iter().reduce(|best, next| {
+            if chance(next) > chance(best) {
+                next
+            } else {
+                best
+            }
+        })?;
+        // A language chosen for being the previous one is not certain, so it
+        // is not what the next recording leans towards.
+        let certain = if mother_tongue.is_some() {
+            let all: f32 = heard.iter().map(|heard| heard.weight).sum();
+            best.weight >= CERTAIN_SHARE * all
+        } else {
+            best.probability >= CERTAIN
+        };
         Some(SpokenLanguage {
-            code: code.to_string(),
-            certain: probability >= CERTAIN,
+            code: best.code.to_string(),
+            certain,
         })
     }
 
@@ -262,6 +346,16 @@ mod tests {
     }
 
     #[test]
+    fn test_the_known_languages_can_be_detected() {
+        let known: Vec<_> = Language::known().collect();
+        assert!(known.len() > 90);
+        assert!(known.contains(&("es", "spanish")));
+        for (code, _) in known {
+            assert!(Language::detect(&[code]).is_ok(), "{code}");
+        }
+    }
+
+    #[test]
     fn test_detect_names_the_languages_once_and_in_order() {
         let several = Language::detect(&["es", " EN ", "ru", "es"]).unwrap();
         assert_eq!(several.as_str(), "es,en,ru");
@@ -275,6 +369,7 @@ mod tests {
         let es = Language::parse(Some("es")).unwrap();
         assert_eq!(Language::detect(&["ES", "es"]).unwrap(), es);
         assert_eq!(es.clone().with_previous("en").unwrap(), es);
+        assert_eq!(es.clone().with_mother_tongue("en").unwrap(), es);
         assert_eq!(
             Language::auto().with_previous("en").unwrap(),
             Language::auto()
@@ -305,21 +400,34 @@ mod tests {
             );
         }
         let detect = Language::detect(&["es", "en"]).unwrap();
-        assert!(detect.with_previous("xx").is_err());
+        assert!(detect.clone().with_previous("xx").is_err());
+        assert!(detect.with_mother_tongue("xx").is_err());
     }
 
-    /// The decision for probabilities given by code, zero for the rest.
-    fn decide(among: &[&str], previous: Option<&str>, heard: &[(&str, f32)]) -> (String, bool) {
+    /// What is heard with the probabilities given by code, zero for the rest.
+    fn listen(language: Language, heard: &[(&str, f32)]) -> (String, bool) {
         let mut all = vec![0.0; usize::try_from(get_lang_max_id()).unwrap() + 1];
         for (code, probability) in heard {
             all[usize::try_from(get_lang_id(code).unwrap()).unwrap()] = *probability;
         }
+        let spoken = language.detect.unwrap().decide(&all).unwrap();
+        (spoken.code, spoken.certain)
+    }
+
+    /// [`listen`] to a speaker of unknown mother tongue.
+    fn decide(among: &[&str], previous: Option<&str>, heard: &[(&str, f32)]) -> (String, bool) {
         let mut language = Language::detect(among).unwrap();
         if let Some(previous) = previous {
             language = language.with_previous(previous).unwrap();
         }
-        let spoken = language.detect.unwrap().decide(&all).unwrap();
-        (spoken.code, spoken.certain)
+        listen(language, heard)
+    }
+
+    /// One who grew up with Spanish, and speaks English and Russian.
+    fn spaniard(previous: &str) -> Language {
+        let several = Language::detect(&["ru", "es", "en"]).unwrap();
+        let spaniard = several.with_mother_tongue("es").unwrap();
+        spaniard.with_previous(previous).unwrap()
     }
 
     fn unsure(code: &str) -> (String, bool) {
@@ -371,11 +479,53 @@ mod tests {
     }
 
     #[test]
+    fn test_an_accent_is_not_the_mother_tongue() {
+        // English with a strong Spanish accent, as `small` hears it.
+        let heard = [("es", 0.61), ("en", 0.38), ("ru", 0.001)];
+        let several = Language::detect(&["es", "en", "ru"]).unwrap();
+        assert_eq!(listen(several, &heard), certain("es"));
+        for previous in ["es", "en", "ru"] {
+            assert_eq!(listen(spaniard(previous), &heard).0, "en");
+        }
+    }
+
+    #[test]
+    fn test_the_mother_tongue_is_told_from_an_accent() {
+        for heard in [[("es", 0.95), ("en", 0.02)], [("es", 0.85), ("en", 0.12)]] {
+            for previous in ["es", "en", "ru"] {
+                assert_eq!(listen(spaniard(previous), &heard), certain("es"));
+            }
+        }
+    }
+
+    #[test]
+    fn test_what_an_accent_leaves_in_doubt_is_not_certain() {
+        let clear = [("es", 0.3), ("en", 0.65)];
+        assert_eq!(listen(spaniard("es"), &clear), certain("en"));
+        let unclear = [("es", 0.55), ("en", 0.4)];
+        assert_eq!(listen(spaniard("es"), &unclear), unsure("en"));
+    }
+
+    #[test]
+    fn test_a_doubt_among_other_languages_is_no_accent() {
+        // A third of it goes to languages the speaker does not use.
+        let heard = [("es", 0.4), ("en", 0.25), ("ru", 0.02)];
+        assert_eq!(listen(spaniard("es"), &heard), unsure("es"));
+        assert_eq!(listen(spaniard("ru"), &heard), unsure("es"));
+        assert_eq!(listen(spaniard("en"), &heard), unsure("en"));
+    }
+
+    #[test]
+    fn test_a_mother_tongue_that_is_not_to_be_detected_is_ignored() {
+        for among in [&["en", "ru"][..], &[]] {
+            let language = Language::detect(among).unwrap();
+            assert_eq!(language.clone().with_mother_tongue("es").unwrap(), language);
+        }
+    }
+
+    #[test]
     fn test_no_probabilities_is_no_language() {
-        let detect = Detect {
-            among: vec!["es".into(), "en".into()],
-            previous: None,
-        };
+        let detect = Language::detect(&["es", "en"]).unwrap().detect.unwrap();
         assert_eq!(detect.decide(&[]), None);
     }
 }

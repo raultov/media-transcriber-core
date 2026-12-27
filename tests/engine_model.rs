@@ -107,8 +107,9 @@ fn one_load_serves_independent_transcriptions_until_idle() {
     assert!(!first.plain_text().is_empty());
     assert_eq!(first, second, "a call must not leak state into the next");
 
+    let spaniard = Language::detect(&["en", "es", "ru"]).unwrap();
     let detecting = DecodeOptions {
-        language: Language::detect(&["en", "es", "ru"]).unwrap(),
+        language: spaniard.with_mother_tongue("es").unwrap(),
         ..DecodeOptions::default()
     };
     let again = Pcm16kMono::try_new(&samples[..]).unwrap();

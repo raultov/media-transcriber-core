@@ -66,8 +66,10 @@ the start of the audio plus `DecodeOptions::start_offset_secs`.
 - **Short speech needs help to detect its language.** `Language::auto` is
   whisper.cpp's own detection. In a second or two of speech a small model
   often takes it for English. For dictations and the like, use
-  `Language::detect` with the languages the speaker uses, and
-  `with_previous` with the last one `Transcript::language` was certain of.
+  `Language::detect` with the languages the speaker uses, `with_mother_tongue`
+  with the one they grew up with, whose accent the model may take for the
+  language itself, and `with_previous` with the last one
+  `Transcript::language` was certain of.
 - **Short audio costs as much as 30 s** unless `DecodeOptions::fit_window` is
   on: Whisper pads it with silence. With it, and a model up to `small`,
   recordings of under 25 s, such as dictations, take about half the time, and

@@ -4,6 +4,32 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and the crate uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- `Language::with_mother_tongue`, for a speaker of several languages in
+  `Language::detect`. An accent sounds like the mother tongue, so the model may
+  take the one for the other, and then it writes a translation. 15 people with
+  six mother tongues read 624 pieces of English of 2 s or more: right after
+  their own language, `base` took 10 % of them for it, and now 1 %; `small`,
+  10 % and 2 %. Their own language is recognized as before.
+- `Language::known`: the code and the name of every language Whisper knows.
+
+### Fixed
+
+- **A short recording is encoded once less when its language is detected**, with
+  `fit_window` and in `Engine::preview`. The window was set by giving up a
+  transcription at once, but whisper.cpp only looks whether it is unwanted
+  after encoding the audio. The text does not change.
+
+### Changed
+
+- `Engine::preview` leaves 5 s after the speech also to transcribe it, not only
+  to detect its language. It takes about half the time, and 17 % of the words
+  of `base` are not in the final text, instead of 15 %; with `small`, 10 %
+  either way.
+
 ## [0.2.1] - 2026-12-27
 
 ### Added
