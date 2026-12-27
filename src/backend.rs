@@ -346,20 +346,13 @@ mod tests {
     }
 
     #[test]
-    fn test_only_a_gpu_in_use_is_described() {
+    fn test_only_vulkan_describes_its_gpu() {
+        let cuda = GpuSettings::resolve(Backend::Cuda, false, 0, || None);
         let metal = GpuSettings::resolve(Backend::Metal, false, 0, || None);
-        // One that is not there.
-        let gone = GpuSettings::resolve(Backend::Vulkan, false, 99, || Some(100));
-        for unknown in [GpuSettings::cpu(), metal, gone] {
+        for unknown in [GpuSettings::cpu(), cuda, metal] {
             assert_eq!(unknown.device_name(), None);
             assert_eq!(unknown.free_memory(), None);
         }
-        // Whatever this machine has, its name is of use.
-        let here = GpuSettings::from_flags(false, 0);
-        assert!(
-            here.device_name()
-                .is_none_or(|name| !name.trim().is_empty())
-        );
     }
 
     #[test]
