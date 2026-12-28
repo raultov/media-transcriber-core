@@ -6,6 +6,12 @@ All notable changes to this crate are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `Preview::speech`: where in the audio there was speech, in samples. It tells
+  whether the speaker had finished when the audio ended, and at which pauses a
+  recording that goes on can be cut.
+
 ### Fixed
 
 - `Engine::preview` writes as many tokens as the speech may need, 10 per second,

@@ -1,5 +1,6 @@
 //! A quick look at what is being said, while it is still being recorded.
 
+use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -44,6 +45,10 @@ pub struct Preview {
     pub language: Option<SpokenLanguage>,
     /// Seconds of speech it was made from.
     pub speech_secs: f64,
+    /// Where that speech is in the audio, in samples: there is a pause between
+    /// two stretches, and one that reaches the end of the audio may go on.
+    /// Without VAD, all of it.
+    pub speech: Vec<Range<usize>>,
 }
 
 /// Decodes `samples` once: no beam, no timestamps and no second try at a
@@ -56,10 +61,17 @@ pub(crate) fn preview(
     cancel: &Arc<AtomicBool>,
 ) -> Result<Option<Preview>, Error> {
     // As in a transcription, without VAD the whole audio is decoded.
-    let speech = vad_model.and_then(|model| vad::keep_speech(model, samples).ok());
-    let (speech, speech_secs) = match &speech {
-        Some((speech, kept)) => (speech.samples.as_ref(), kept.speech_secs),
-        None => (samples, vad::secs(samples.len())),
+    let kept = vad_model.and_then(|model| vad::keep_speech(model, samples).ok());
+    let (speech, speech_secs, stretches) = match &kept {
+        Some((speech, kept)) => (
+            speech.samples.as_ref(),
+            kept.speech_secs,
+            speech.timeline.stretches(),
+        ),
+        None => {
+            let all = std::iter::once(0..samples.len()).collect();
+            (samples, vad::secs(samples.len()), all)
+        }
     };
     if speech.is_empty() {
         return Ok(Some(Preview::default()));
@@ -97,6 +109,7 @@ pub(crate) fn preview(
         text,
         language: resolved.or_else(|| opts.language.decoded(&state)),
         speech_secs,
+        speech: stretches,
     }))
 }
 

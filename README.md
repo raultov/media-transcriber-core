@@ -74,8 +74,10 @@ the start of the audio plus `DecodeOptions::start_offset_secs`.
   on: Whisper pads it with silence. With it, and a model up to `small`,
   recordings of under 25 s, such as dictations, take about half the time, and
   their text is as good but not always the same, so it is off by default.
-- **`Engine::preview` is only to be shown.** It hears a few seconds of a
-  recording that goes on, in a fraction of the time, and makes more mistakes.
+- **`Engine::preview` is only to be shown.** It hears a recording that goes on
+  in a fraction of the time, and makes more mistakes. `Preview::speech` says
+  where its pauses are, to hear only what comes after one of them when it gets
+  too long: Whisper takes in 30 s at once.
 - **Rolling context only when it helps.** Each 30 s window is decoded with
   the previous text as context only when VAD cut the audio or there is an
   `initial_prompt`; on long runs without VAD that context degrades the

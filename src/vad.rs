@@ -7,6 +7,7 @@
 //! timestamps are mapped back to the original audio with a [`Timeline`].
 
 use std::borrow::Cow;
+use std::ops::Range;
 use std::path::Path;
 use whisper_rs::{WhisperVadContext, WhisperVadContextParams, WhisperVadParams};
 
@@ -88,6 +89,12 @@ impl Timeline {
     /// A timeline that leaves timestamps unchanged.
     pub fn identity() -> Self {
         Self::default()
+    }
+
+    /// The spans, in samples of the original audio.
+    pub fn stretches(&self) -> Vec<Range<usize>> {
+        let range = |span: &Placed| span.start as usize..(span.start + span.len) as usize;
+        self.spans.iter().map(range).collect()
     }
 
     /// Whether timestamps are left unchanged, i.e. the whole audio is decoded.
@@ -325,6 +332,11 @@ mod tests {
     fn test_timeline_maps_spans_back_to_original_time() {
         let tl = two_span_timeline();
         assert!(!tl.is_identity());
+        assert_eq!(
+            tl.stretches(),
+            [160_000..192_000, 960_000..1_040_000],
+            "in samples of the original audio"
+        );
         assert_eq!(tl.segment_to_original(0, 150), (1_000, 1_150));
         assert_eq!(tl.segment_to_original(210, 410), (6_000, 6_200));
     }

@@ -68,6 +68,9 @@ fn a_preview_hears_the_words_and_can_be_given_up() {
     eprintln!("{preview:?}");
     assert!(similar(&preview.text, &whole), "{whole}");
     assert!(preview.language.is_some_and(|l| l.code == "es"));
+    // Without VAD it cannot tell where the speech is.
+    let all = 0..audio().len();
+    assert_eq!(preview.speech.first(), Some(&all));
 
     cancel.store(true, Ordering::Relaxed);
     let given_up = engine.preview(&model, audio(), &options, &cancel).unwrap();
