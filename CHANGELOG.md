@@ -4,6 +4,13 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and the crate uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- `Engine::preview` writes as many tokens as the speech may need, 10 per second,
+  instead of 80 at most. It cut the text of more than some 15 s short.
+
 ## [0.2.2] - 2026-12-27
 
 ### Added

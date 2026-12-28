@@ -12,9 +12,11 @@ use crate::repetition::repeats_itself;
 use crate::vad;
 use crate::window::{self, Fit};
 
-/// Tokens a preview may write. Speech gives some 4 per second, so more than
-/// this is the model repeating itself.
-const MAX_TOKENS: i32 = 80;
+/// Tokens a preview may write per second of speech. Speech gives some 4, so
+/// more than this is the model repeating itself.
+const TOKENS_PER_SEC: f64 = 10.0;
+/// And however little speech there is.
+const FEWEST_TOKENS: f64 = 80.0;
 
 /// Knobs for [`crate::Engine::preview`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,7 +79,7 @@ pub(crate) fn preview(
     let code = resolved
         .as_ref()
         .map_or(opts.language.as_str(), |spoken| spoken.code.as_str());
-    configure_params(&mut params, code, opts.threads);
+    configure_params(&mut params, code, opts.threads, speech_secs);
     let asked = Arc::clone(cancel);
     window::abort_when(&mut params, move || asked.load(Ordering::Relaxed));
 
@@ -102,13 +104,18 @@ fn failed(error: impl std::fmt::Display) -> Error {
     Error::Inference(format!("Failed to preview: {error}"))
 }
 
-fn configure_params<'a>(params: &mut FullParams<'a, 'a>, language: &'a str, threads: u16) {
+fn configure_params<'a>(
+    params: &mut FullParams<'a, 'a>,
+    language: &'a str,
+    threads: u16,
+    speech_secs: f64,
+) {
     params.set_language(Some(language));
     params.set_n_threads(i32::from(threads));
     params.set_no_timestamps(true);
     params.set_single_segment(true);
     params.set_temperature_inc(0.0);
-    params.set_max_tokens(MAX_TOKENS);
+    params.set_max_tokens((speech_secs * TOKENS_PER_SEC).max(FEWEST_TOKENS) as i32);
     params.set_suppress_nst(true);
     params.set_print_progress(false);
     params.set_print_realtime(false);
