@@ -4,6 +4,23 @@ All notable changes to this crate are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) and the crate uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- With `Language::with_mother_tongue`, what the model hears in languages that
+  the speaker does not use counts by half for the one of theirs that sounds
+  alike, as Slovak does for Russian. An accent makes the model take a language
+  for its relatives as often as for the mother tongue. 7 people who grew up with
+  Spanish spoke 314 sentences of Russian: `base` took 23 % of them for Spanish
+  or English, and now 17 %; `small`, 27 % and 21 %; and `large-v3-turbo-q5_0`,
+  22 % and 19 %. Most of those left are of one person with a very strong accent:
+  without them, `small` goes from 14 % to 9 %. It took 1.2 % of 160 sentences of
+  English with a Spanish accent for another language, and now 1.9 %. Of 360 by
+  native speakers of the three languages, under 1 %.
+- With a mother tongue, a language is not `certain` when most of what the model
+  hears is neither in the languages of the speaker nor in their relatives.
+
 ## [0.2.3] - 2026-12-28
 
 ### Added

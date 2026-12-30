@@ -30,14 +30,40 @@ const BRIEF: usize = SAMPLE_RATE as usize;
 /// more. Right after their own language, `base` and `small` took 10 % for it,
 /// and with this 1 %. Their own language is recognized as well as before.
 const ACCENTED: f32 = 5.0;
-/// The least probability for that. Below it, it is no accent.
+/// The least probability for that, with its share of its relatives
+/// ([`RELATIVES`]). Below it, it is no accent.
 const HEARD: f32 = 0.15;
 /// The least that the two add up to, for the doubt to be between them.
 const BETWEEN_BOTH: f32 = 0.7;
+/// Languages that sound alike, and the model takes for one another.
+const FAMILIES: [&[&str]; 5] = [
+    &[
+        "be", "bg", "bs", "cs", "hr", "lt", "lv", "mk", "pl", "ru", "sk", "sl", "sr", "uk",
+    ],
+    &["ca", "es", "fr", "gl", "it", "la", "oc", "pt", "ro"],
+    &[
+        "af", "da", "de", "en", "fo", "is", "lb", "nl", "nn", "no", "sv", "yi",
+    ],
+    &[
+        "as", "bn", "gu", "hi", "mr", "ne", "pa", "sa", "sd", "si", "ur",
+    ],
+    &["az", "ba", "kk", "tk", "tr", "tt", "uz"],
+];
+/// How much of the probability of a language that the speaker does not use
+/// goes to the one of theirs that sounds like it, unless it also sounds like
+/// their mother tongue. With an accent, the model hears a relative of the
+/// language as often as the mother tongue: Slovak or Croatian for Russian.
+///
+/// 7 people who grew up with Spanish spoke 314 sentences of Russian: `base` was
+/// wrong about the language in 23 % of them, and with this in 17 %, and `small`
+/// in 27 % and 21 %. In 125 of Spanish by 3 who grew up with Russian, `base`
+/// was in 5 % and 2 %.
+const RELATIVES: f32 = 0.5;
 /// The probability from which a language is beyond doubt.
 const CERTAIN: f32 = 0.5;
 /// The share of all the weights from which it is, with a mother tongue. The
-/// probability would not do: an accent halves it.
+/// probability would not do: an accent halves it. But the languages of the
+/// speaker and those that sound like them have to add up to [`CERTAIN`].
 const CERTAIN_SHARE: f32 = 0.8;
 /// What the model hears at once, and all it uses to detect the language.
 const WINDOW: usize = 30 * SAMPLE_RATE as usize;
@@ -55,7 +81,7 @@ pub struct Language {
 struct Heard {
     code: &'static str,
     probability: f32,
-    /// That, or more for a language spoken with an accent.
+    /// That, or more for a language that may be spoken with an accent.
     weight: f32,
 }
 
@@ -148,7 +174,9 @@ impl Language {
     ///
     /// Their accent in the others sounds like it: the model may be surer of
     /// it than of the language they speak, and then it translates. So the
-    /// others get the benefit of the doubt.
+    /// others get the benefit of the doubt. The model may also hear a relative
+    /// of the language that the speaker does not use, such as Slovak for
+    /// Russian, and that counts for it.
     ///
     /// It changes nothing in a fixed language or in [`Self::auto`], nor when
     /// it is not one of the languages to detect, or they are any.
@@ -253,26 +281,29 @@ impl Detect {
     /// known of the speaker. `probabilities` has one entry per Whisper
     /// language id.
     fn decide(&self, probabilities: &[f32], samples: usize) -> Option<SpokenLanguage> {
-        let probability = |id| probabilities.get(usize::try_from(id).ok()?).copied();
-        let mother_tongue = self.mother_tongue.as_deref().and_then(get_lang_id);
-        let accented = |id, heard: f32| {
-            let own = mother_tongue.filter(|own| *own != id).and_then(probability);
-            heard >= HEARD && own.is_some_and(|own| heard + own >= BETWEEN_BOTH)
-        };
-        let heard: Vec<Heard> = (0..=get_lang_max_id())
+        let all: Vec<(&'static str, f32)> = (0..=get_lang_max_id())
             .filter_map(|id| {
-                let code = get_lang_str(id)?;
-                let probability = probability(id)?;
-                let times = if accented(id, probability) {
-                    ACCENTED
-                } else {
-                    1.0
-                };
-                self.allows(code).then_some(Heard {
-                    code,
-                    probability,
-                    weight: probability * times,
-                })
+                let probability = probabilities.get(usize::try_from(id).ok()?)?;
+                Some((get_lang_str(id)?, *probability))
+            })
+            .collect();
+        let mother_tongue = self.mother_tongue.as_deref();
+        let own = all.iter().find(|(code, _)| mother_tongue == Some(code));
+        let own = own.map(|(_, probability)| *probability);
+        let weigh = |code, probability: f32| match (mother_tongue, own) {
+            (Some(mother_tongue), Some(own)) if code != mother_tongue => {
+                let likely = probability + RELATIVES * self.relatives(code, mother_tongue, &all);
+                let accented = likely >= HEARD && likely + own >= BETWEEN_BOTH;
+                likely * if accented { ACCENTED } else { 1.0 }
+            }
+            _ => probability,
+        };
+        let ours = all.iter().filter(|(code, _)| self.allows(code));
+        let heard: Vec<Heard> = ours
+            .map(|&(code, probability)| Heard {
+                code,
+                probability,
+                weight: weigh(code, probability),
             })
             .collect();
         let lean = if samples < BRIEF {
@@ -296,8 +327,10 @@ impl Detect {
         // A language chosen for being the previous one is not certain, so it
         // is not what the next recording leans towards.
         let clear = if mother_tongue.is_some() {
-            let all: f32 = heard.iter().map(|heard| heard.weight).sum();
-            best.weight >= CERTAIN_SHARE * all
+            let weights: f32 = heard.iter().map(|heard| heard.weight).sum();
+            let familiar = all.iter().filter(|(code, _)| self.is_familiar(code));
+            let familiar: f32 = familiar.map(|(_, probability)| probability).sum();
+            best.weight >= CERTAIN_SHARE * weights && familiar >= CERTAIN
         } else {
             best.probability >= CERTAIN
         };
@@ -310,6 +343,31 @@ impl Detect {
     fn allows(&self, code: &str) -> bool {
         self.among.is_empty() || self.among.iter().any(|known| known == code)
     }
+
+    /// Whether the speaker uses a language, or one that sounds like it.
+    fn is_familiar(&self, code: &str) -> bool {
+        self.allows(code) || family(code).iter().any(|relative| self.allows(relative))
+    }
+
+    /// What goes, of all the probabilities, to languages that sound like
+    /// `code` and the speaker does not use. Nothing if their mother tongue
+    /// sounds so too, as it would be as good a reason for it.
+    fn relatives(&self, code: &str, mother_tongue: &str, all: &[(&str, f32)]) -> f32 {
+        let family = family(code);
+        if family.contains(&mother_tongue) {
+            return 0.0;
+        }
+        all.iter()
+            .filter(|(other, _)| family.contains(other) && !self.allows(other))
+            .map(|(_, probability)| probability)
+            .sum()
+    }
+}
+
+/// The languages that sound like `code`, with itself. Empty if none does.
+fn family(code: &str) -> &'static [&'static str] {
+    let with_it = FAMILIES.iter().find(|family| family.contains(&code));
+    with_it.copied().unwrap_or_default()
 }
 
 /// `code` in lowercase, if it has the shape of an ISO-639 code.
@@ -538,6 +596,44 @@ mod tests {
         assert_eq!(listen(spaniard("es"), &heard), unsure("es"));
         assert_eq!(listen(spaniard("ru"), &heard), unsure("es"));
         assert_eq!(listen(spaniard("en"), &heard), unsure("en"));
+    }
+
+    #[test]
+    fn test_what_sounds_like_a_language_counts_for_it() {
+        // Russian with a Spanish accent, as `small` hears it.
+        let heard = [
+            ("sk", 0.32),
+            ("sl", 0.2),
+            ("cs", 0.18),
+            ("en", 0.09),
+            ("ru", 0.004),
+        ];
+        for previous in ["es", "en", "ru"] {
+            assert_eq!(listen(spaniard(previous), &heard).0, "ru");
+        }
+        // Without a mother tongue, there is no accent to think of.
+        assert_eq!(decide(&["ru", "es", "en"], None, &heard), unsure("en"));
+    }
+
+    #[test]
+    fn test_what_sounds_like_the_mother_tongue_counts_for_no_other() {
+        let heard = [("gl", 0.5), ("es", 0.3), ("pt", 0.04), ("ru", 0.01)];
+        let several = Language::detect(&["es", "pt", "ru"]).unwrap();
+        let spaniard = several.with_mother_tongue("es").unwrap();
+        assert_eq!(listen(spaniard, &heard), certain("es"));
+    }
+
+    #[test]
+    fn test_nothing_is_certain_when_it_sounds_like_no_known_language() {
+        let heard = [("si", 0.6), ("ml", 0.2), ("en", 0.03), ("es", 0.001)];
+        assert_eq!(listen(spaniard("ru"), &heard), unsure("en"));
+    }
+
+    #[test]
+    fn test_whisper_knows_the_languages_of_the_families() {
+        for code in FAMILIES.concat() {
+            assert!(get_lang_id(code).is_some(), "{code}");
+        }
     }
 
     #[test]
